@@ -1,51 +1,61 @@
-import { useState } from "react";
-import reactLogo from "./assets/react.svg";
-import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect } from "react";
 import "./App.css";
+import { MainLayout } from "./components/layout/MainLayout";
+import { SetupScreen } from "./components/setup/SetupScreen";
+import { useConfigStore } from "./stores/configStore";
+import { useTaskStore } from "./stores/taskStore";
+import * as api from "./utils/tauri";
 
 function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
+  const isSetupRequired = useConfigStore((s) => s.isSetupRequired);
+  const isLoading = useConfigStore((s) => s.isLoading);
+  const config = useConfigStore((s) => s.config);
+  const loadConfig = useConfigStore((s) => s.loadConfig);
+  const loadTasks = useTaskStore((s) => s.loadTasks);
 
-  async function greet() {
-    // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-    setGreetMsg(await invoke("greet", { name }));
+  useEffect(() => {
+    loadConfig();
+  }, [loadConfig]);
+
+  useEffect(() => {
+    if (!isSetupRequired && !isLoading) {
+      loadTasks();
+    }
+  }, [isSetupRequired, isLoading, loadTasks]);
+
+  // 設定読み込み後にファイル監視を開始
+  useEffect(() => {
+    if (!config?.tasksDir) return;
+    api.startWatcher(config.tasksDir).catch((err) => {
+      console.error("[App] startWatcher failed:", err);
+    });
+  }, [config?.tasksDir]);
+
+  // tasks-changed イベントを受け取ったらタスク一覧を再読み込み
+  useEffect(() => {
+    if (isSetupRequired || isLoading) return;
+    const unlisten = listen("tasks-changed", () => {
+      loadTasks();
+    });
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, [isSetupRequired, isLoading, loadTasks]);
+
+  if (isLoading) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-gray-50">
+        <p className="text-sm text-gray-400">読み込み中...</p>
+      </div>
+    );
   }
 
-  return (
-    <main className="container">
-      <h1>Welcome to Tauri + React</h1>
+  if (isSetupRequired) {
+    return <SetupScreen />;
+  }
 
-      <div className="row">
-        <a href="https://vite.dev" target="_blank">
-          <img src="/vite.svg" className="logo vite" alt="Vite logo" />
-        </a>
-        <a href="https://tauri.app" target="_blank">
-          <img src="/tauri.svg" className="logo tauri" alt="Tauri logo" />
-        </a>
-        <a href="https://react.dev" target="_blank">
-          <img src={reactLogo} className="logo react" alt="React logo" />
-        </a>
-      </div>
-      <p>Click on the Tauri, Vite, and React logos to learn more.</p>
-
-      <form
-        className="row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          greet();
-        }}
-      >
-        <input
-          id="greet-input"
-          onChange={(e) => setName(e.currentTarget.value)}
-          placeholder="Enter a name..."
-        />
-        <button type="submit">Greet</button>
-      </form>
-      <p>{greetMsg}</p>
-    </main>
-  );
+  return <MainLayout />;
 }
 
 export default App;
